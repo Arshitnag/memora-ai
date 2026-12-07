@@ -1,90 +1,116 @@
-import os
-
-from dotenv import load_dotenv
+import requests
 from fastapi import FastAPI
 from pydantic import BaseModel
-from openai import OpenAI
 from mem0 import Memory
-
-load_dotenv()
 
 app = FastAPI(title="Memora AI")
 
-# AI client
-client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY")
-)
+# -----------------------------
+# Ollama
+# -----------------------------
+OLLAMA_URL = "http://localhost:11434"
+OLLAMA_MODEL = "llama3.2"
 
-# Mem0 memory
-memory = Memory()
+# -----------------------------
+# Mem0 - completely local
+# -----------------------------
+memory = Memory.from_config({
+    "vector_store": {
+        "provider": "qdrant",
+        "config": {
+            "collection_name": "memora_local_768",
+            "embedding_model_dims": 768,
+        },
+    },
+    "llm": {
+        "provider": "ollama",
+        "config": {
+            "model": "llama3.2",
+            "temperature": 0,
+            "max_tokens": 2000,
+            "ollama_base_url": OLLAMA_URL,
+        },
+    },
+    "embedder": {
+        "provider": "ollama",
+        "config": {
+            "model": "nomic-embed-text",
+            "ollama_base_url": OLLAMA_URL,
+        },
+    },
+})
 
-
+# -----------------------------
+# Request model
+# -----------------------------
 class ChatRequest(BaseModel):
     message: str
-    user_id: str = "default_user"
+    user_id: str
 
 
-@app.get("/")
-def home():
-    return {
-        "message": "Memora AI with memory is running 🧠"
-    }
-
-
+# -----------------------------
+# Chat endpoint
+# -----------------------------
 @app.post("/chat")
 def chat(request: ChatRequest):
 
-    # 1. Search relevant memories
+    # 1. Get previous memories
     memories = memory.search(
-        query=request.message,
-        filters={"user_id": request.user_id},
-        top_k=5
-    )
+    request.message,
+    filters={"user_id": request.user_id},
+)
+    # 2. Build memory context
+    memory_text = ""
 
-    # 2. Convert memories into text
-    memory_text = "\n".join(
-        f"- {item['memory']}"
-        for item in memories.get("results", [])
-    )
+    if memories and "results" in memories:
+        memory_text = "\n".join(
+            item["memory"]
+            for item in memories["results"]
+        )
 
-    # 3. Create AI prompt
-    system_prompt = f"""
-You are Memora AI, a helpful personal AI assistant.
+    # 3. Ask Ollama
+    prompt = f"""
+You are Memora AI, a personal AI assistant.
 
-Use the following memories about the user when they are relevant.
-
-USER MEMORIES:
+Known memories about the user:
 {memory_text}
 
-If a memory is not relevant, ignore it.
-Do not claim to remember something that is not present.
+User:
+{request.message}
+
+Answer naturally and use the known memories when relevant.
 """
 
-    # 4. Generate AI response
-    response = client.responses.create(
-        model="gpt-5-mini",
-        instructions=system_prompt,
-        input=request.message
+    response = requests.post(
+        f"{OLLAMA_URL}/api/generate",
+        json={
+            "model": OLLAMA_MODEL,
+            "prompt": prompt,
+            "stream": False,
+        },
     )
 
-    assistant_response = response.output_text
+    response.raise_for_status()
 
-    # 5. Save conversation to Mem0
+    assistant_response = response.json()["response"]
+
+    # 4. Save conversation to memory
     memory.add(
         [
             {
                 "role": "user",
-                "content": request.message
+                "content": request.message,
             },
             {
                 "role": "assistant",
-                "content": assistant_response
-            }
+                "content": assistant_response,
+            },
         ],
-        user_id=request.user_id
+        user_id=request.user_id,
     )
 
     return {
-        "reply": assistant_response,
-        "memories_used": memories.get("results", [])
+        "response": assistant_response,
+        "user_id": request.user_id,
+        "memories": memories,
     }
