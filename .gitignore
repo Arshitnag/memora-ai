@@ -1,3 +1,16 @@
 backend/venv/
 backend/.env
 __pycache__/
+
+# Frontend dependencies
+frontend/node_modules/
+frontend/dist/
+
+# Python cache
+**/__pycache__/
+*.pyc
+
+# Environment secrets
+.env
+.env.*
+!.env.example
