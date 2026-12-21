@@ -91,19 +91,33 @@ button {
   margin: 38px 0 15px 9px;
 }
 
+
 .nav-item {
+  width: 100%;
+  display: block;
+  text-align: left;
+  border: none;
+  background: transparent;
   color: #9999a7;
   padding: 13px 12px;
   border-radius: 9px;
   font-size: 13px;
   margin-bottom: 5px;
   cursor: pointer;
+  font-family: inherit;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.nav-item:hover {
+  background: #1a1722;
+  color: #c4adff;
 }
 
 .nav-item.active {
   color: #c4adff;
   background: #211a30;
 }
+
 
 .sidebar-bottom {
   margin-top: auto;
@@ -434,4 +448,46 @@ button {
   .welcome h1 {
     font-size: 34px;
   }
+}
+/* Memory Dashboard */
+
+.memory-page {
+  width: 100%;
+  max-width: 850px;
+  margin: 0 auto;
+  padding: 35px 25px;
+  text-align: left;
+  overflow-y: auto;
+}
+
+.memory-page h1 {
+  font-size: 30px;
+  margin-bottom: 10px;
+  color: #f5f3fa;
+}
+
+.memory-page > p {
+  font-size: 14px;
+  color: #9999a7;
+  margin-bottom: 25px;
+}
+
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.memory-card {
+  background: #15131c;
+  border: 1px solid #292432;
+  border-radius: 10px;
+  padding: 15px 18px;
+}
+
+.memory-card p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #d5d1df;
+  margin: 0;
 }

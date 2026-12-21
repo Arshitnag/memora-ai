@@ -122,3 +122,14 @@ Answer naturally and use the known memories when relevant.
         "user_id": request.user_id,
         "memories": memories,
     }
+
+@app.get("/memories/{user_id}")
+def get_memories(user_id: str):
+    memories = memory.get_all(
+        filters={"user_id": user_id}
+    )
+
+    return {
+        "user_id": user_id,
+        "memories": memories
+    }
