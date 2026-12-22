@@ -17,3 +17,6 @@ frontend/dist/
 .env.*
 !.env.example
 !backend/.env.example
+# Local SQLite backups
+backend/*backup*.db
+backend/db_sqlite_backup.py

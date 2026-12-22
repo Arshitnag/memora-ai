@@ -7,11 +7,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-import requests
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from groq import Groq
 from mem0 import Memory
 from pydantic import BaseModel, Field
 
@@ -35,11 +35,19 @@ load_dotenv(BASE_DIR / ".env")
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("memora")
 
-OLLAMA_URL = os.getenv(
-    "OLLAMA_URL", "http://localhost:11434"
-).rstrip("/")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+GROQ_MODEL = os.getenv(
+    "GROQ_MODEL",
+    "openai/gpt-oss-20b",
+)
 
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+
+groq_client = (
+    Groq(api_key=GROQ_API_KEY)
+    if GROQ_API_KEY
+    else None
+)
 
 QDRANT_PATH = str(BASE_DIR / "qdrant_data")
 
@@ -59,19 +67,19 @@ memory = Memory.from_config(
             },
         },
         "llm": {
-            "provider": "ollama",
+            "provider": "groq",
             "config": {
-                "model": OLLAMA_MODEL,
+                "model": GROQ_MODEL,
                 "temperature": 0,
                 "max_tokens": 2000,
-                "ollama_base_url": OLLAMA_URL,
             },
         },
         "embedder": {
-            "provider": "ollama",
+            "provider": "gemini",
             "config": {
-                "model": "nomic-embed-text",
-                "ollama_base_url": OLLAMA_URL,
+                "model": "models/gemini-embedding-001",
+                "embedding_dims": 768,
+                "api_key": GOOGLE_API_KEY,
             },
         },
     }
@@ -85,7 +93,9 @@ memory = Memory.from_config(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting Memora AI...")
+
     init_db()
+
     logger.info("Database initialized.")
 
     yield
@@ -110,6 +120,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "https://memora-ai-frontend-pied.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -129,13 +140,15 @@ class AuthRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=10000)
     conversation_id: str | None = Field(
-        default=None, max_length=64
+        default=None,
+        max_length=64,
     )
 
 
 class ConversationCreate(BaseModel):
     title: str | None = Field(
-        default=None, max_length=100
+        default=None,
+        max_length=100,
     )
 
 
@@ -147,25 +160,13 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def ollama_ok() -> bool:
-    try:
-        response = requests.get(
-            f"{OLLAMA_URL}/api/tags",
-            timeout=3,
-        )
-        return response.ok
-
-    except requests.RequestException:
-        return False
-
-
 def health_payload():
-    ollama_status = ollama_ok()
-
     return {
         "status": "ok",
-        "ollama": ollama_status,
-        "model": OLLAMA_MODEL,
+        "ai_provider": "groq",
+        "model": GROQ_MODEL,
+        "groq_configured": bool(GROQ_API_KEY),
+        "gemini_configured": bool(GOOGLE_API_KEY),
         "memory": "configured",
     }
 
@@ -235,6 +236,7 @@ def register(body: AuthRequest):
 
     except Exception:
         logger.exception("Registration failed")
+
         raise HTTPException(
             status_code=500,
             detail="Registration failed",
@@ -491,7 +493,11 @@ def extract_memories(raw) -> list[dict]:
         )
 
         if isinstance(items, dict):
-            items = items.get("results") or items.get("memories") or []
+            items = (
+                items.get("results")
+                or items.get("memories")
+                or []
+            )
 
     else:
         items = []
@@ -613,13 +619,11 @@ def chat(
             detail="Message is required",
         )
 
-    # Check Ollama before accepting the request.
-
-    if not ollama_ok():
+    if groq_client is None:
 
         raise HTTPException(
             status_code=503,
-            detail="Ollama is unavailable. Start Ollama and try again.",
+            detail="Groq API is not configured.",
         )
 
     # Create or retrieve conversation.
@@ -708,95 +712,56 @@ Respond naturally, accurately and conversationally.
 
         try:
 
-            with requests.post(
-                f"{OLLAMA_URL}/api/generate",
-                json={
-                    "model": OLLAMA_MODEL,
-                    "prompt": prompt,
-                    "stream": True,
-                },
+            stream = groq_client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are Memora AI, a helpful personal AI "
+                            "assistant. Use relevant memories to "
+                            "personalize your answers. Do not invent "
+                            "personal information."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt,
+                    },
+                ],
+                temperature=0.7,
+                max_tokens=2000,
                 stream=True,
-                timeout=(10, 300),
-            ) as response:
-
-                response.raise_for_status()
-
-                for line in response.iter_lines():
-
-                    if not line:
-                        continue
-
-                    if isinstance(line, bytes):
-                        line = line.decode("utf-8")
-
-                    payload = json.loads(line)
-
-                    if not isinstance(payload, dict):
-                        continue
-
-                    if payload.get("error"):
-
-                        yield (
-                            "data: "
-                            + json.dumps({
-                                "error": "Ollama generation failed."
-                            })
-                            + "\n\n"
-                        )
-
-                        return
-
-                    token = payload.get("response") or ""
-
-                    if token:
-
-                        assistant_chunks.append(token)
-
-                        yield (
-                            "data: "
-                            + json.dumps({"token": token})
-                            + "\n\n"
-                        )
-
-                    if payload.get("done"):
-                        break
-
-        except requests.RequestException:
-
-            logger.exception("Ollama connection failed")
-
-            yield (
-                "data: "
-                + json.dumps({
-                    "error": "Unable to connect to Ollama."
-                })
-                + "\n\n"
             )
 
-            return
+            for chunk in stream:
 
-        except (json.JSONDecodeError, UnicodeDecodeError):
+                if not chunk.choices:
+                    continue
 
-            logger.exception("Invalid Ollama response")
+                token = chunk.choices[0].delta.content or ""
 
-            yield (
-                "data: "
-                + json.dumps({
-                    "error": "Invalid response from Ollama."
-                })
-                + "\n\n"
-            )
+                if token:
 
-            return
+                    assistant_chunks.append(token)
+
+                    yield (
+                        "data: "
+                        + json.dumps({"token": token})
+                        + "\n\n"
+                    )
 
         except Exception:
 
-            logger.exception("Unexpected streaming error")
+            logger.exception("Groq streaming failed")
 
             yield (
                 "data: "
                 + json.dumps({
-                    "error": "An unexpected error occurred."
+                    "error": (
+                        "Unable to generate a response. "
+                        "Please try again."
+                    )
                 })
                 + "\n\n"
             )
@@ -841,7 +806,9 @@ Respond naturally, accurately and conversationally.
             yield (
                 "data: "
                 + json.dumps({
-                    "error": "Response generated but could not be saved."
+                    "error": (
+                        "Response generated but could not be saved."
+                    )
                 })
                 + "\n\n"
             )

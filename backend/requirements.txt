@@ -1,9 +1,14 @@
+
 fastapi
-uvicorn
-requests
+uvicorn[standard]
 mem0ai
 pydantic
 python-jose[cryptography]
 passlib[bcrypt]
 python-multipart
 python-dotenv
+groq
+google-genai
+psycopg[binary]
+
+requests
