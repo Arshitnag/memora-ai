@@ -10,6 +10,12 @@ export function setToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export async function fetchHealth() {
+  const res = await fetch(`${API}/health`);
+  if (!res.ok) throw new Error("Health check failed");
+  return res.json();
+}
+
 export async function api(path, options = {}) {
   const headers = {
     ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -35,7 +41,7 @@ export async function api(path, options = {}) {
   return res.json();
 }
 
-export async function streamChat(message, conversationId, onEvent) {
+export async function streamChat(message, conversationId, onEvent, signal) {
   const token = getToken();
   const res = await fetch(`${API}/chat`, {
     method: "POST",
@@ -47,6 +53,7 @@ export async function streamChat(message, conversationId, onEvent) {
       message,
       conversation_id: conversationId || null,
     }),
+    signal,
   });
 
   if (!res.ok) {
@@ -64,18 +71,30 @@ export async function streamChat(message, conversationId, onEvent) {
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() || "";
-    for (const chunk of chunks) {
-      const line = chunk.split("\n").find((item) => item.startsWith("data:"));
-      if (!line) continue;
-      const payload = JSON.parse(line.slice(5).trim());
-      onEvent(payload);
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() || "";
+      for (const chunk of chunks) {
+        const line = chunk.split("\n").find((item) => item.startsWith("data:"));
+        if (!line) continue;
+        const payload = JSON.parse(line.slice(5).trim());
+        onEvent(payload);
+      }
     }
+  } catch (err) {
+    if (err.name === "AbortError") {
+      try {
+        await reader.cancel();
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
+    throw err;
   }
 }
 
