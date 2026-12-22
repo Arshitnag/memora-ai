@@ -1,5 +1,7 @@
 backend/venv/
 backend/.env
+backend/qdrant_data/
+backend/memora.db
 __pycache__/
 
 # Frontend dependencies
@@ -14,3 +16,4 @@ frontend/dist/
 .env
 .env.*
 !.env.example
+!backend/.env.example
