@@ -9,6 +9,9 @@ python-multipart
 python-dotenv
 groq
 google-genai
-psycopg[binary]
+psycopg[pool,binary]
 
 requests
+pgvector
+
+qdrant-client

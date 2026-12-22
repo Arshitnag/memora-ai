@@ -1,4 +1,5 @@
 
+
 import json
 import logging
 import os
@@ -42,6 +43,10 @@ GROQ_MODEL = os.getenv(
 )
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not configured.")
 
 groq_client = (
     Groq(api_key=GROQ_API_KEY)
@@ -49,21 +54,22 @@ groq_client = (
     else None
 )
 
-QDRANT_PATH = str(BASE_DIR / "qdrant_data")
-
 
 # --------------------------------------------------
-# MEMORY CONFIGURATION
+# MEMORY CONFIGURATION - NEON PGVECTOR
 # --------------------------------------------------
 
 memory = Memory.from_config(
     {
         "vector_store": {
-            "provider": "qdrant",
+            "provider": "pgvector",
             "config": {
-                "collection_name": "memora_local_768",
+                "collection_name": "memora_cloud_768",
                 "embedding_model_dims": 768,
-                "path": QDRANT_PATH,
+                "connection_string": DATABASE_URL,
+                "hnsw": True,
+                "minconn": 1,
+                "maxconn": 3,
             },
         },
         "llm": {
